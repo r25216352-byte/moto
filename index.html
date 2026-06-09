@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sehar & Prince - Pure Fireworks</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700&family=Plus+Jakarta+Sans:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body, html {
+            width: 100%;
+            height: 100%;
+            overflow: hidden;
+            background-color: #020005;
+            font-family: 'Plus Jakarta Sans', sans-serif;
+            user-select: none;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+            position: absolute;
+            top: 0;
+            left: 0;
+            z-index: 1;
+            cursor: pointer;
+        }
+        /* Discrete minimal overlays */
+        .overlay-ui {
+            position: absolute;
+            z-index: 10;
+            pointer-events: none;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-col: column;
+            justify-content: space-between;
+            padding: 20px;
+        }
+        .header {
+            text-align: center;
+            width: 100%;
+            animation: fadeIn 2s ease-out;
+        }
+        .header h1 {
+            font-family: 'Cinzel', serif;
+            font-size: 2.2rem;
+            color: transparent;
+            background: linear-gradient(to right, #ff758c, #ff7eb3, #8ec5fc, #e0c3fc);
+            background-clip: text;
+            -webkit-background-clip: text;
+            text-shadow: 0 0 15px rgba(255, 117, 140, 0.4);
+            letter-spacing: 4px;
+            margin-bottom: 5px;
+        }
+        .header p {
+            font-size: 0.85rem;
+            color: rgba(255, 255, 255, 0.6);
+            letter-spacing: 1px;
+            font-weight: 300;
+        }
+        .controls-corner {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            z-index: 20;
+            pointer-events: auto;
+        }
+        .audio-btn {
+            background: rgba(255, 255, 255, 0.07);
+            border: 1px border rgba(255, 255, 255, 0.15);
+            color: rgba(255, 255, 255, 0.8);
+            width: 44px;
+            height: 44px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            backdrop-filter: blur(8px);
+        }
+        .audio-btn:hover {
+            background: rgba(255, 255, 255, 0.15);
+            transform: scale(1.05);
+            color: #fff;
+        }
+        .audio-btn:active {
+            transform: scale(0.95);
+        }
+        .hint-text {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            color: rgba(255, 255, 255, 0.35);
+            font-size: 0.75rem;
+            letter-spacing: 2px;
+            text-align: center;
+            width: 100%;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(-10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+        @media(max-width: 768px) {
+            .header h1 {
+                font-size: 1.5rem;
+                letter-spacing: 2px;
+            }
+            .header p {
+                font-size: 0.75rem;
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- Sound Mute/Unmute Toggle Top-Right -->
+    <div class="controls-corner">
+        <button id="audioBtn" class="audio-btn" title="Toggle Sound Synth">
+            <i class="fa-solid fa-volume-xmark" id="audioIcon"></i>
+        </button>
+    </div>
+
+    <!-- Minimal HUD overlays -->
+    <div class="overlay-ui">
+        <header class="header">
+            <h1>SEHAR & PRINCE</h1>
+            <p>A Sibling Celebration in the Stars</p>
+        </header>
+        <div class="hint-text">TAP THE NIGHT SKY TO TRIGGER THEIR NAMES</div>
+    </div>
+
+    <!-- Main Fireworks Interaction Canvas -->
+    <canvas id="fireworksCanvas"></canvas>
+    
+    <!-- Hidden processor canvas for extracting text coordinates -->
+    <canvas id="textScanCanvas" style="display: none;"></canvas>
+
+    <script>
+        const canvas = document.getElementById('fireworksCanvas');
+        const ctx = canvas.getContext('2d');
+        const textScanCanvas = document.getElementById('textScanCanvas');
+        const textCtx = textScanCanvas.getContext('2d');
+        const audioBtn = document.getElementById('audioBtn');
+        const audioIcon = document.getElementById('audioIcon');
+
+        let fireworks = [];
+        let particles = [];
+        let stars = [];
+        let autoLaunchTimer = 0;
+        const autoLaunchInterval = 90; // Frame interval for automatic name fireworks
+        let lastLaunchedName = 'PRINCE'; // Alternator flag
+
+        // Custom Synth Audio State
+        let audioCtx = null;
+        let audioEnabled = false;
+
+        // Sound Synthesis triggers
+        function initAudio() {
+            if (!audioCtx) {
+                audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            }
+            if (audioCtx.state === 'suspended') {
+                audioCtx.resume();
+            }
+        }
+
+        function playLaunchSound() {
+            if (!audioEnabled || !audioCtx) return;
+            initAudio();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            const now = audioCtx.currentTime;
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(150, now);
+            osc.frequency.exponentialRampToValueAtTime(950, now + 0.8);
+            
+            gain.gain.setValueAtTime(0.001, now);
+            gain.gain.linearRampToValueAtTime(0.06, now + 0.15);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + 0.8);
+            
+            osc.start(now);
+            osc.stop(now + 0.8);
+        }
+
+        function playExplosionSound() {
+            if (!audioEnabled || !audioCtx) return;
+            initAudio();
+            
+            // Build white noise buffer
+            const bufferSize = audioCtx.sampleRate * 1.5;
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) {
+                data[i] = Math.random() * 2 - 1;
+            }
+            
+            const noiseNode = audioCtx.createBufferSource();
+            noiseNode.buffer = buffer;
+            
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(450, audioCtx.currentTime);
+            filter.frequency.exponentialRampToValueAtTime(25, audioCtx.currentTime + 1.2);
+            
+            const gain = audioCtx.createGain();
+            gain.gain.setValueAtTime(0.35, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 1.2);
+            
+            noiseNode.connect(filter);
+            filter.connect(gain);
+            gain.connect(audioCtx.destination);
+            
+            noiseNode.start();
+            noiseNode.stop(audioCtx.currentTime + 1.2);
+
+            // Bass pop thump
+            const popOsc = audioCtx.createOscillator();
+            const popGain = audioCtx.createGain();
+            popOsc.type = 'sine';
+            popOsc.frequency.setValueAtTime(120, audioCtx.currentTime);
+            popOsc.frequency.exponentialRampToValueAtTime(20, audioCtx.currentTime + 0.2);
+            popGain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+            popGain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.2);
+            
+            popOsc.connect(popGain);
+            popGain.connect(audioCtx.destination);
+            popOsc.start();
+            popOsc.stop(audioCtx.currentTime + 0.21);
+        }
+
+        audioBtn.addEventListener('click', () => {
+            audioEnabled = !audioEnabled;
+            if (audioEnabled) {
+                initAudio();
+                audioIcon.className = 'fa-solid fa-volume-high text-emerald-400';
+                playExplosionSound();
+            } else {
+                audioIcon.className = 'fa-solid fa-volume-xmark text-white/60';
+            }
+        });
+
+        // Resize & Twinkling Stars Setup
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            
+            stars = [];
+            const density = Math.floor((canvas.width * canvas.height) / 7500);
+            for (let i = 0; i < density; i++) {
+                stars.push({
+                    x: Math.random() * canvas.width,
+                    y: Math.random() * (canvas.height * 0.75),
+                    size: Math.random() * 1.5 + 0.2,
+                    brightness: Math.random(),
+                    speed: 0.005 + Math.random() * 0.015
+                });
+            }
+        }
+        window.addEventListener('resize', resizeCanvas);
+        resizeCanvas();
+
+        function parseTextCoordinates(word) {
+            const cleanWord = word.toUpperCase();
+            // Scale rendering width strictly relative to screen width to keep word inside bounds
+            const scaleFactor = canvas.width < 600 ? 55 : 85;
+            const textWidth = Math.min(800, cleanWord.length * scaleFactor);
+            const textHeight = 130;
+            
+            textScanCanvas.width = textWidth;
+            textScanCanvas.height = textHeight;
+            
+            textCtx.clearRect(0, 0, textWidth, textHeight);
+            textCtx.fillStyle = '#ffffff';
+            // Heavy premium font weight
+            textCtx.font = '900 64px "Plus Jakarta Sans", Arial, sans-serif';
+            textCtx.textAlign = 'center';
+            textCtx.textBaseline = 'middle';
+            textCtx.fillText(cleanWord, textWidth / 2, textHeight / 2);
+            
+            const imgData = textCtx.getImageData(0, 0, textWidth, textHeight);
+            const coordinates = [];
+            const step = canvas.width < 600 ? 5 : 4; // Step resolution matching size performance
+
+            for (let y = 0; y < textHeight; y += step) {
+                for (let x = 0; x < textWidth; x += step) {
+                    const index = (y * textWidth + x) * 4;
+                    if (imgData.data[index + 3] > 120) {
+                        coordinates.push({
+                            x: x - (textWidth / 2),
+                            y: y - (textHeight / 2)
+                        });
+                    }
+                }
+            }
+            return coordinates;
+        }
+
+        class Rocket {
+            constructor(startX, startY, targetX, targetY, text) {
+                this.x = startX;
+                this.y = startY;
+                this.startX = startX;
+                this.startY = startY;
+                this.targetX = targetX;
+                this.targetY = targetY;
+                this.text = text;
+
+                const dx = targetX - startX;
+                const dy = targetY - startY;
+                this.distanceToTarget = Math.sqrt(dx * dx + dy * dy);
+                this.distanceTraveled = 0;
+                
+                this.angle = Math.atan2(dy, dx);
+                this.speed = 11 + Math.random() * 5;
+                
+                this.trail = [];
+                this.trailLength = 4;
+                while(this.trailLength--) {
+                    this.trail.push([this.x, this.y]);
+                }
+
+                playLaunchSound();
+            }
+
+            update(index) {
+                this.trail.pop();
+                this.trail.unshift([this.x, this.y]);
+
+                const vx = Math.cos(this.angle) * this.speed;
+                const vy = Math.sin(this.angle) * this.speed;
+
+                this.distanceTraveled = Math.sqrt(
+                    Math.pow(this.x - this.startX, 2) + Math.pow(this.y - this.startY, 2)
+                );
+
+                if (this.distanceTraveled >= this.distanceToTarget) {
+                    explodeName(this.targetX, this.targetY, this.text);
+                    fireworks.splice(index, 1);
+                } else {
+                    this.x += vx;
+                    this.y += vy;
+                }
+            }
+
+            draw() {
+                ctx.beginPath();
+                ctx.moveTo(this.trail[this.trail.length - 1][0], this.trail[this.trail.length - 1][1]);
+                ctx.lineTo(this.x, this.y);
+                ctx.strokeStyle = 'rgba(255, 230, 255, 0.85)';
+                ctx.lineWidth = 1.8;
+                ctx.stroke();
+
+                // Sparkle tail
+                if (Math.random() > 0.4) {
+                    ctx.beginPath();
+                    ctx.arc(this.x, this.y, 1.5, 0, Math.PI * 2);
+                    ctx.fillStyle = '#ffdfa9';
+                    ctx.fill();
+                }
+            }
+        }
+
+        class Sparkle {
+            constructor(x, y, color, speed, angle, friction = 0.94) {
+                this.x = x;
+                this.y = y;
+                this.color = color;
+                this.vx = Math.cos(angle) * speed;
+                this.vy = Math.sin(angle) * speed;
+                this.friction = friction;
+                this.gravity = 0.025; // Drift gravity for slow, gorgeous falling name effect
+                this.alpha = 1.0;
+                this.decay = 0.007 + Math.random() * 0.006; // Slow fading so the name remains readable
+                
+                this.history = [];
+                this.maxHistory = 4;
+            }
+
+            update(index) {
+                this.history.push({x: this.x, y: this.y});
+                if (this.history.length > this.maxHistory) {
+                    this.history.shift();
+                }
+
+                this.vx *= this.friction;
+                this.vy *= this.friction;
+                this.vy += this.gravity;
+                this.x += this.vx;
+                this.y += this.vy;
+                
+                this.alpha -= this.decay;
+                if (this.alpha <= 0) {
+                    particles.splice(index, 1);
+                }
+            }
+
+            draw() {
+                ctx.save();
+                ctx.globalAlpha = this.alpha;
+                
+                // Draw delicate light trails
+                if (this.history.length > 1) {
+                    ctx.beginPath();
+                    ctx.moveTo(this.history[0].x, this.history[0].y);
+                    for (let i = 1; i < this.history.length; i++) {
+                        ctx.lineTo(this.history[i].x, this.history[i].y);
+                    }
+                    ctx.strokeStyle = this.color;
+                    ctx.lineWidth = 1.2;
+                    ctx.stroke();
+                }
+
+                ctx.beginPath();
+                ctx.arc(this.x, this.y, 1.6, 0, Math.PI * 2);
+                ctx.fillStyle = this.color;
+                ctx.fill();
+                ctx.restore();
+            }
+        }
+
+        function explodeName(targetX, targetY, name) {
+            playExplosionSound();
+            const coords = parseTextCoordinates(name);
+            
+            // Choose elegant colors based on sibling themes
+            // Sehar = Beautiful Rose Golds/Pinks, Prince = Royal Blues/Violet/Golds
+            const pinkPalette = ['#ff477e', '#ff7096', '#ff85a1', '#fbb1bd', '#ffffff'];
+            const bluePalette = ['#4361ee', '#4cc9f0', '#7209b7', '#f72585', '#ffffff'];
+            const activePalette = (name === 'SEHAR') ? pinkPalette : bluePalette;
+
+            // Responsive scale based on viewport width
+            const scale = canvas.width < 768 ? 1.4 : 2.1;
+
+            coords.forEach(pt => {
+                const color = activePalette[Math.floor(Math.random() * activePalette.length)];
+                
+                // Disperse outward based on position offset vectors
+                const distance = Math.sqrt(pt.x * pt.x + pt.y * pt.y);
+                const force = 0.045 + Math.random() * 0.015;
+                const angle = Math.atan2(pt.y, pt.x);
+                const speed = distance * force;
+
+                particles.push(new Sparkle(
+                    targetX + (pt.x * scale),
+                    targetY + (pt.y * scale),
+                    color,
+                    speed,
+                    angle,
+                    0.925 // High friction holds the text structure briefly in mid-air
+                ));
+            });
+
+            // Sparkle background dust
+            for (let i = 0; i < 30; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = 1.5 + Math.random() * 3.5;
+                particles.push(new Sparkle(targetX, targetY, '#fff', speed, angle, 0.95));
+            }
+        }
+
+        function launchToward(x, y) {
+            // Alternate names on tap triggers
+            const nextName = (lastLaunchedName === 'PRINCE') ? 'SEHAR' : 'PRINCE';
+            lastLaunchedName = nextName;
+            
+            const startX = canvas.width / 2 + (Math.random() * 120 - 60);
+            fireworks.push(new Rocket(startX, canvas.height, x, y, nextName));
+        }
+
+        canvas.addEventListener('click', (e) => {
+            launchToward(e.clientX, e.clientY);
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            if (e.touches && e.touches[0]) {
+                launchToward(e.touches[0].clientX, e.touches[0].clientY);
+            }
+        });
+
+        // Render Frame Loop
+        function animate() {
+            requestAnimationFrame(animate);
+
+            // Shimmering sky clean with low opacity trail blending
+            ctx.fillStyle = 'rgba(2, 0, 5, 0.16)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Twinkle background stars
+            stars.forEach(star => {
+                star.brightness += star.speed;
+                if (star.brightness > 1 || star.brightness < 0) {
+                    star.speed = -star.speed;
+                }
+                ctx.fillStyle = `rgba(255, 255, 255, ${Math.max(0.1, star.brightness * 0.55)})`;
+                ctx.fillRect(star.x, star.y, star.size, star.size);
+            });
+
+            // Update & Draw Rockets
+            let fCount = fireworks.length;
+            while (fCount--) {
+                fireworks[fCount].draw();
+                fireworks[fCount].update(fCount);
+            }
+
+            // Update & Draw Sparkles
+            let pCount = particles.length;
+            while (pCount--) {
+                particles[pCount].draw();
+                particles[pCount].update(pCount);
+            }
+
+            // Automatic Periodic Launchers
+            autoLaunchTimer++;
+            if (autoLaunchTimer >= autoLaunchInterval) {
+                autoLaunchTimer = 0;
+                
+                // Random target position around the upper-middle region
+                const tx = canvas.width * 0.2 + Math.random() * (canvas.width * 0.6);
+                const ty = canvas.height * 0.2 + Math.random() * (canvas.height * 0.32);
+                
+                const nextName = (lastLaunchedName === 'PRINCE') ? 'SEHAR' : 'PRINCE';
+                lastLaunchedName = nextName;
+                
+                fireworks.push(new Rocket(canvas.width / 2, canvas.height, tx, ty, nextName));
+            }
+        }
+
+        // Initialize Loop
+        animate();
+    </script>
+</body>
+</html>
